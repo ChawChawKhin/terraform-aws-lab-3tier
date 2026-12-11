@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>terraform-aws-lab-3tier — Interactive Resource Graph</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-2: #0b1220;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --root: #a855f7;
+    --network: #38bdf8;
+    --web: #34d399;
+    --app: #fbbf24;
+    --outputs: #f472b6;
+    --accent: #60a5fa;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+  }
+  .layout {
+    display: grid;
+    grid-template-rows: 52px 1fr;
+    grid-template-columns: 1fr 340px;
+    height: 100vh;
+  }
+  header {
+    grid-column: 1 / -1;
+    display: flex; align-items: center; gap: 12px;
+    padding: 0 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+  }
+  header h1 {
+    font-size: 14px; font-weight: 600; margin: 0; white-space: nowrap;
+  }
+  .filters { display: flex; gap: 6px; margin-left: 8px; }
+  .pill {
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    padding: 5px 10px; border-radius: 6px; font-size: 12px; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .pill.active { border-color: var(--accent); background: #1d4ed833; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .spacer { flex: 1; }
+  .search {
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    padding: 5px 10px; border-radius: 6px; font-size: 12px; width: 200px;
+  }
+  .zoom-controls { display: flex; gap: 4px; }
+  .btn {
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    padding: 5px 9px; border-radius: 6px; font-size: 12px; cursor: pointer;
+  }
+  .btn:hover, .pill:hover { border-color: var(--accent); }
+
+  .canvas-wrap {
+    position: relative; overflow: hidden; background: var(--bg);
+    cursor: grab;
+  }
+  .canvas-wrap.dragging { cursor: grabbing; }
+  svg { width: 100%; height: 100%; display: block; }
+
+  .group-box {
+    fill: #1e293b55; stroke-width: 1.5; stroke-dasharray: 6 4; rx: 12;
+  }
+  .group-label {
+    font-size: 12px; font-weight: 600; fill: var(--muted);
+  }
+  .edge {
+    fill: none; stroke: #475569; stroke-width: 1.5; opacity: 0.65;
+    transition: opacity 0.15s, stroke 0.15s, stroke-width 0.15s;
+  }
+  .edge.dashed { stroke-dasharray: 5 4; }
+  .edge.dim { opacity: 0.12; }
+  .edge.hi-in { stroke: #38bdf8; stroke-width: 2.5; opacity: 1; }
+  .edge.hi-out { stroke: #34d399; stroke-width: 2.5; opacity: 1; }
+
+  .node { cursor: pointer; transition: opacity 0.15s; }
+  .node.dim { opacity: 0.2; }
+  .node rect {
+    fill: var(--panel); stroke: var(--border); stroke-width: 1.5; rx: 8;
+  }
+  .node:hover rect { stroke: var(--accent); }
+  .node.selected rect { stroke: #ffffff; stroke-width: 2.5; fill: #263449; }
+  .node .bar { rx: 2; }
+  .node .title { font-size: 11.5px; font-weight: 600; fill: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .node .sub { font-size: 10.5px; fill: var(--muted); }
+
+  aside {
+    background: var(--panel); border-left: 1px solid var(--border);
+    padding: 16px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px;
+  }
+  .empty-state {
+    color: var(--muted); font-size: 13px; line-height: 1.5; margin-top: 8px;
+  }
+  .badge {
+    display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px;
+    border-radius: 999px; margin-bottom: 6px;
+  }
+  .res-code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; background: var(--panel-2); border: 1px solid var(--border);
+    padding: 8px 10px; border-radius: 6px; word-break: break-all;
+  }
+  .kv { display: grid; grid-template-columns: 90px 1fr; gap: 6px 10px; font-size: 12px; }
+  .kv .k { color: var(--muted); }
+  .kv .v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-word; }
+  .section-title {
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+    color: var(--muted); margin-bottom: 6px;
+  }
+  .dep-list { display: flex; flex-direction: column; gap: 5px; }
+  .dep-item {
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    padding: 6px 8px; border-radius: 6px; font-size: 11.5px; text-align: left;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace; cursor: pointer;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .dep-item:hover { border-color: var(--accent); }
+  .legend {
+    position: absolute; bottom: 12px; left: 12px;
+    background: #1e293bdd; border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 12px; font-size: 11px; color: var(--muted);
+    display: flex; gap: 14px; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <header>
+    <h1>terraform-aws-lab-3tier</h1>
+    <div class="filters" id="filters">
+      <button class="pill active" data-mod="all">All (31)</button>
+      <button class="pill" data-mod="root"><span class="dot" style="background:var(--root)"></span>Root</button>
+      <button class="pill" data-mod="network"><span class="dot" style="background:var(--network)"></span>network</button>
+      <button class="pill" data-mod="web"><span class="dot" style="background:var(--web)"></span>web</button>
+      <button class="pill" data-mod="app_tier"><span class="dot" style="background:var(--app)"></span>app_tier</button>
+      <button class="pill" data-mod="outputs"><span class="dot" style="background:var(--outputs)"></span>outputs</button>
+    </div>
+    <div class="spacer"></div>
+    <input class="search" id="search" type="search" placeholder="Search resource (e.g. app_sg)..." />
+    <div class="zoom-controls">
+      <button class="btn" id="zoomOut">−</button>
+      <button class="btn" id="zoomReset">Reset</button>
+      <button class="btn" id="zoomIn">+</button>
+    </div>
+  </header>
+
+  <div class="canvas-wrap" id="canvasWrap">
+    <svg id="svg">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b" />
+        </marker>
+        <marker id="arrow-in" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arrow-out" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+      </defs>
+      <g id="viewport"></g>
+    </svg>
+    <div class="legend">
+      <span>Drag to pan · Scroll to zoom · Click a node to inspect</span>
+      <span style="color:#38bdf8">● Upstream</span>
+      <span style="color:#34d399">● Downstream</span>
+    </div>
+  </div>
+
+  <aside id="inspector">
+    <div class="empty-state">
+      <strong>Resource Inspector</strong><br /><br />
+      Click any Terraform resource in the graph to view its HCL declaration, file path, configuration details, and upstream/downstream dependencies.
+    </div>
+  </aside>
+</div>
+
+<script>
+const MOD_COLORS = {
+  root: '#a855f7',
+  network: '#38bdf8',
+  web: '#34d399',
+  app_tier: '#fbbf24',
+  outputs: '#f472b6'
+};
+
+const GROUPS = [
+  { id: 'root',     label: 'Root (main.tf)',                          x: 20,  y: 20,  w: 690, h: 120, color: MOD_COLORS.root },
+  { id: 'network',  label: 'module.network (modules/network/main.tf)',x: 20,  y: 170, w: 690, h: 520, color: MOD_COLORS.network },
+  { id: 'web',      label: 'module.web (modules/web/main.tf)',        x: 750, y: 20,  w: 330, h: 330, color: MOD_COLORS.web },
+  { id: 'app_tier', label: 'module.app_tier (modules/app-tier/main.tf)', x: 750, y: 380, w: 540, h: 310, color: MOD_COLORS.app_tier },
+  { id: 'outputs',  label: 'Outputs (outputs.tf)',                    x: 1330, y: 20, w: 250, h: 670, color: MOD_COLORS.outputs }
+];
+
+const NODES = [
+  // Root
+  { id: 'ami', mod: 'root', kind: 'data', type: 'aws_ami', name: 'rocky9', file: 'main.tf',
+    sub: 'Rocky-9-EC2-Base-9.*x86_64*', x: 40, y: 58, w: 150,
+    attrs: { owners: '792107900819', arch: 'x86_64', virt: 'hvm' } },
+  { id: 'tls_key', mod: 'root', kind: 'resource', type: 'tls_private_key', name: 'lab', file: 'main.tf',
+    sub: 'ED25519 key pair', x: 205, y: 58, w: 155,
+    attrs: { algorithm: 'ED25519' } },
+  { id: 'key_pair', mod: 'root', kind: 'resource', type: 'aws_key_pair', name: 'lab', file: 'main.tf',
+    sub: 'var.key_name', x: 375, y: 58, w: 150,
+    attrs: { key_name: 'var.key_name', public_key: 'tls_private_key.lab' } },
+  { id: 'pem_file', mod: 'root', kind: 'resource', type: 'local_sensitive_file', name: 'private_key', file: 'main.tf',
+    sub: './lab-devops.pem (0400)', x: 540, y: 58, w: 155,
+    attrs: { filename: './lab-devops.pem', file_permission: '0400' } },
+
+  // Network
+  { id: 'az', mod: 'network', kind: 'data', type: 'aws_availability_zones', name: 'available', file: 'modules/network/main.tf',
+    sub: 'state = "available"', x: 40, y: 210,
+    attrs: { state: 'available', used_az: 'names[0]' } },
+  { id: 'vpc', mod: 'network', kind: 'resource', type: 'aws_vpc', name: 'main', file: 'modules/network/main.tf',
+    sub: '10.0.0.0/16 · DNS on', x: 270, y: 210,
+    attrs: { cidr_block: '10.0.0.0/16', dns_support: 'true', dns_hostnames: 'true' } },
+  { id: 'nat_eip', mod: 'network', kind: 'resource', type: 'aws_eip', name: 'nat', file: 'modules/network/main.tf',
+    sub: 'domain = "vpc"', x: 500, y: 210,
+    attrs: { domain: 'vpc', Name: 'lab-3tier-nat-eip' } },
+
+  { id: 'igw', mod: 'network', kind: 'resource', type: 'aws_internet_gateway', name: 'main', file: 'modules/network/main.tf',
+    sub: 'lab-3tier-igw', x: 40, y: 320,
+    attrs: { Name: 'lab-3tier-igw' } },
+  { id: 'pub_sub', mod: 'network', kind: 'resource', type: 'aws_subnet', name: 'public', file: 'modules/network/main.tf',
+    sub: '10.0.1.0/24 · public IP', x: 270, y: 320,
+    attrs: { cidr_block: '10.0.1.0/24', map_public_ip: 'true' } },
+  { id: 'priv_sub', mod: 'network', kind: 'resource', type: 'aws_subnet', name: 'private', file: 'modules/network/main.tf',
+    sub: '10.0.2.0/24', x: 500, y: 320,
+    attrs: { cidr_block: '10.0.2.0/24', map_public_ip: 'false' } },
+
+  { id: 'pub_rt', mod: 'network', kind: 'resource', type: 'aws_route_table', name: 'public', file: 'modules/network/main.tf',
+    sub: '0.0.0.0/0 → igw', x: 40, y: 440,
+    attrs: { default_route: 'aws_internet_gateway.main' } },
+  { id: 'nat', mod: 'network', kind: 'resource', type: 'aws_nat_gateway', name: 'main', file: 'modules/network/main.tf',
+    sub: 'in public subnet', x: 270, y: 440,
+    attrs: { Name: 'lab-3tier-nat', depends_on: 'aws_internet_gateway.main' } },
+  { id: 'r53_zone', mod: 'network', kind: 'resource', type: 'aws_route53_zone', name: 'private', file: 'modules/network/main.tf',
+    sub: 'lab.local (private)', x: 500, y: 440,
+    attrs: { name: 'lab.local', vpc: 'aws_vpc.main' } },
+
+  { id: 'pub_rta', mod: 'network', kind: 'resource', type: 'aws_route_table_association', name: 'public', file: 'modules/network/main.tf',
+    sub: 'public subnet ↔ rt', x: 40, y: 560,
+    attrs: { subnet: 'public', route_table: 'public' } },
+  { id: 'priv_rt', mod: 'network', kind: 'resource', type: 'aws_route_table', name: 'private', file: 'modules/network/main.tf',
+    sub: '0.0.0.0/0 → nat', x: 270, y: 560,
+    attrs: { default_route: 'aws_nat_gateway.main' } },
+  { id: 'priv_rta', mod: 'network', kind: 'resource', type: 'aws_route_table_association', name: 'private', file: 'modules/network/main.tf',
+    sub: 'private subnet ↔ rt', x: 500, y: 560,
+    attrs: { subnet: 'private', route_table: 'private' } },
+
+  // Web
+  { id: 'web_sg', mod: 'web', kind: 'resource', type: 'aws_security_group', name: 'web', file: 'modules/web/main.tf',
+    sub: 'in: 22, 80, 443 ← admin', x: 775, y: 60,
+    attrs: { ingress: '22, 80, 443 from var.admin_cidr', egress: 'all (0.0.0.0/0)' } },
+  { id: 'web_ec2', mod: 'web', kind: 'resource', type: 'aws_instance', name: 'web', file: 'modules/web/main.tf',
+    sub: '10.0.1.10 · t3.micro', x: 775, y: 160,
+    attrs: { private_ip: '10.0.1.10', instance_type: 't3.micro', root_volume: '20GB gp3', hostname: 'web.lab.local' } },
+  { id: 'web_eip', mod: 'web', kind: 'resource', type: 'aws_eip', name: 'web', file: 'modules/web/main.tf',
+    sub: 'static public IP', x: 775, y: 265,
+    attrs: { domain: 'vpc', instance: 'aws_instance.web' } },
+  { id: 'web_dns', mod: 'web', kind: 'resource', type: 'aws_route53_record', name: 'web', file: 'modules/web/main.tf',
+    sub: 'A: web.lab.local', x: 965, y: 265, w: 100,
+    attrs: { name: 'web.lab.local', type: 'A', ttl: '300', record: '10.0.1.10' } },
+
+  // App Tier
+  { id: 'app_sg', mod: 'app_tier', kind: 'resource', type: 'aws_security_group', name: 'app', file: 'modules/app-tier/main.tf',
+    sub: 'in: 22, 8080 ← web_sg', x: 775, y: 420,
+    attrs: { ingress: '22, 8080 from web_sg', egress: 'all (0.0.0.0/0)' } },
+  { id: 'db_sg', mod: 'app_tier', kind: 'resource', type: 'aws_security_group', name: 'db', file: 'modules/app-tier/main.tf',
+    sub: 'in: 22←web, 3306←app', x: 1035, y: 420,
+    attrs: { ingress: '22 from web_sg; 3306 from app_sg', egress: 'all (0.0.0.0/0)' } },
+  { id: 'app_ec2', mod: 'app_tier', kind: 'resource', type: 'aws_instance', name: 'app', file: 'modules/app-tier/main.tf',
+    sub: '10.0.2.10 · t3.micro', x: 775, y: 520,
+    attrs: { private_ip: '10.0.2.10', instance_type: 't3.micro', root_volume: '20GB gp3', hostname: 'app.lab.local' } },
+  { id: 'db_ec2', mod: 'app_tier', kind: 'resource', type: 'aws_instance', name: 'db', file: 'modules/app-tier/main.tf',
+    sub: '10.0.2.20 · t3.micro', x: 1035, y: 520,
+    attrs: { private_ip: '10.0.2.20', instance_type: 't3.micro', root_volume: '20GB gp3', hostname: 'db.lab.local' } },
+  { id: 'app_dns', mod: 'app_tier', kind: 'resource', type: 'aws_route53_record', name: 'app', file: 'modules/app-tier/main.tf',
+    sub: 'A: app.lab.local', x: 775, y: 615,
+    attrs: { name: 'app.lab.local', type: 'A', ttl: '300', record: '10.0.2.10' } },
+  { id: 'db_dns', mod: 'app_tier', kind: 'resource', type: 'aws_route53_record', name: 'db', file: 'modules/app-tier/main.tf',
+    sub: 'A: db.lab.local', x: 1035, y: 615,
+    attrs: { name: 'db.lab.local', type: 'A', ttl: '300', record: '10.0.2.20' } },
+
+  // Outputs
+  { id: 'out_web_pub', mod: 'outputs', kind: 'output', type: 'output', name: 'web_public_ip', file: 'outputs.tf',
+    sub: '(known after apply)', x: 1355, y: 70,
+    attrs: { value: 'module.web.public_ip', plan: '(known after apply)' } },
+  { id: 'out_web_priv', mod: 'outputs', kind: 'output', type: 'output', name: 'web_private_ip', file: 'outputs.tf',
+    sub: '10.0.1.10', x: 1355, y: 185,
+    attrs: { value: 'module.web.private_ip', plan: '10.0.1.10' } },
+  { id: 'out_app_priv', mod: 'outputs', kind: 'output', type: 'output', name: 'app_private_ip', file: 'outputs.tf',
+    sub: '10.0.2.10', x: 1355, y: 300,
+    attrs: { value: 'module.app_tier.app_private_ip', plan: '10.0.2.10' } },
+  { id: 'out_db_priv', mod: 'outputs', kind: 'output', type: 'output', name: 'db_private_ip', file: 'outputs.tf',
+    sub: '10.0.2.20', x: 1355, y: 415,
+    attrs: { value: 'module.app_tier.db_private_ip', plan: '10.0.2.20' } },
+  { id: 'out_ssh', mod: 'outputs', kind: 'output', type: 'output', name: 'ssh_commands', file: 'outputs.tf',
+    sub: 'web, app (-J), db (-J)', x: 1355, y: 540,
+    attrs: {
+      web: 'ssh -i lab-devops.pem rocky@WEB_PUBLIC_IP',
+      app: 'ssh -i lab-devops.pem -J rocky@WEB_PUBLIC_IP rocky@10.0.2.10',
+      db: 'ssh -i lab-devops.pem -J rocky@WEB_PUBLIC_IP rocky@10.0.2.20'
+    } }
+];
+
+const EDGES = [
+  ['tls_key','key_pair'], ['tls_key','pem_file'],
+  ['vpc','igw'], ['vpc','pub_sub'], ['vpc','priv_sub'],
+  ['az','pub_sub'], ['az','priv_sub'],
+  ['nat_eip','nat'], ['pub_sub','nat'], ['igw','nat', true],
+  ['vpc','pub_rt'], ['igw','pub_rt'],
+  ['pub_sub','pub_rta'], ['pub_rt','pub_rta'],
+  ['vpc','priv_rt'], ['nat','priv_rt'],
+  ['priv_sub','priv_rta'], ['priv_rt','priv_rta'],
+  ['vpc','r53_zone'],
+
+  ['vpc','web_sg'], ['web_sg','web_ec2'], ['pub_sub','web_ec2'], ['ami','web_ec2'], ['key_pair','web_ec2'],
+  ['web_ec2','web_eip'], ['web_ec2','web_dns'], ['r53_zone','web_dns'],
+
+  ['vpc','app_sg'], ['web_sg','app_sg'],
+  ['vpc','db_sg'], ['web_sg','db_sg'], ['app_sg','db_sg'],
+  ['app_sg','app_ec2'], ['priv_sub','app_ec2'], ['ami','app_ec2'], ['key_pair','app_ec2'],
+  ['db_sg','db_ec2'], ['priv_sub','db_ec2'], ['ami','db_ec2'], ['key_pair','db_ec2'],
+  ['app_ec2','app_dns'], ['r53_zone','app_dns'],
+  ['db_ec2','db_dns'], ['r53_zone','db_dns'],
+
+  ['web_eip','out_web_pub'], ['web_ec2','out_web_priv'],
+  ['app_ec2','out_app_priv'], ['db_ec2','out_db_priv'],
+  ['out_web_pub','out_ssh'], ['out_web_priv','out_ssh'],
+  ['out_app_priv','out_ssh'], ['out_db_priv','out_ssh']
+];
+
+const NODE_W = 200, NODE_H = 56;
+const nodeMap = Object.fromEntries(NODES.map(n => [n.id, n]));
+const svg = document.getElementById('svg');
+const viewport = document.getElementById('viewport');
+const inspector = document.getElementById('inspector');
+
+let selectedId = null;
+let activeMod = 'all';
+let searchTerm = '';
+let tx = 16, ty = 24, scale = 0.68;
+
+function el(tag, attrs = {}, parent = null) {
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+function render() {
+  viewport.innerHTML = '';
+
+  // Groups
+  for (const g of GROUPS) {
+    const gg = el('g', { 'data-group': g.id }, viewport);
+    el('rect', { class: 'group-box', x: g.x, y: g.y, width: g.w, height: g.h, stroke: g.color }, gg);
+    const lbl = el('text', { class: 'group-label', x: g.x + 14, y: g.y + 22 }, gg);
+    lbl.textContent = g.label;
+  }
+
+  // Edges
+  const edgeLayer = el('g', { id: 'edges' }, viewport);
+  for (const [from, to, dashed] of EDGES) {
+    const a = nodeMap[from], b = nodeMap[to];
+    const aw = a.w || NODE_W, bw = b.w || NODE_W;
+    const x1 = a.x + aw / 2, y1 = a.y + NODE_H / 2;
+    const x2 = b.x + bw / 2, y2 = b.y + NODE_H / 2;
+    const dx = x2 - x1, dy = y2 - y1;
+    const cx1 = x1 + dx * 0.4, cy1 = y1;
+    const cx2 = x2 - dx * 0.4, cy2 = y2;
+    el('path', {
+      class: 'edge' + (dashed ? ' dashed' : ''),
+      'data-from': from,
+      'data-to': to,
+      d: `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`,
+      'marker-end': 'url(#arrow)'
+    }, edgeLayer);
+  }
+
+  // Nodes
+  const nodeLayer = el('g', { id: 'nodes' }, viewport);
+  for (const n of NODES) {
+    const w = n.w || NODE_W;
+    const g = el('g', { class: 'node', 'data-id': n.id, transform: `translate(${n.x},${n.y})` }, nodeLayer);
+    el('rect', { width: w, height: NODE_H }, g);
+    el('rect', { class: 'bar', x: 0, y: 0, width: 5, height: NODE_H, fill: MOD_COLORS[n.mod] }, g);
+    const t = el('text', { class: 'title', x: 14, y: 23 }, g);
+    t.textContent = `${n.type}.${n.name}`.length > (w < 150 ? 14 : 26)
+      ? `${n.type.replace('aws_', '')}.${n.name}`
+      : `${n.type}.${n.name}`;
+    const s = el('text', { class: 'sub', x: 14, y: 41 }, g);
+    s.textContent = n.sub;
+    g.addEventListener('click', (e) => { e.stopPropagation(); selectNode(n.id); });
+  }
+
+  applyTransform();
+  updateHighlights();
+}
+
+function applyTransform() {
+  viewport.setAttribute('transform', `translate(${tx},${ty}) scale(${scale})`);
+}
+
+function selectNode(id) {
+  selectedId = id;
+  updateHighlights();
+  renderInspector(id);
+}
+
+function updateHighlights() {
+  const upstream = new Set();
+  const downstream = new Set();
+  if (selectedId) {
+    for (const [f, t] of EDGES) {
+      if (t === selectedId) upstream.add(f);
+      if (f === selectedId) downstream.add(t);
+    }
+  }
+
+  const q = searchTerm.trim().toLowerCase();
+  const matches = (n) => {
+    if (activeMod !== 'all' && n.mod !== activeMod) return false;
+    if (q && !`${n.type}.${n.name} ${n.sub} ${n.file}`.toLowerCase().includes(q)) return false;
+    return true;
+  };
+
+  document.querySelectorAll('.node').forEach(el => {
+    const id = el.getAttribute('data-id');
+    const n = nodeMap[id];
+    el.classList.toggle('selected', id === selectedId);
+    const keep = selectedId
+      ? (id === selectedId || upstream.has(id) || downstream.has(id))
+      : matches(n);
+    el.classList.toggle('dim', !keep);
+  });
+
+  document.querySelectorAll('.edge').forEach(el => {
+    const f = el.getAttribute('data-from'), t = el.getAttribute('data-to');
+    el.classList.remove('hi-in', 'hi-out', 'dim');
+    el.setAttribute('marker-end', 'url(#arrow)');
+    if (selectedId) {
+      if (t === selectedId) { el.classList.add('hi-in'); el.setAttribute('marker-end', 'url(#arrow-in)'); }
+      else if (f === selectedId) { el.classList.add('hi-out'); el.setAttribute('marker-end', 'url(#arrow-out)'); }
+      else { el.classList.add('dim'); }
+    } else if (activeMod !== 'all' || q) {
+      if (!matches(nodeMap[f]) && !matches(nodeMap[t])) el.classList.add('dim');
+    }
+  });
+}
+
+function renderInspector(id) {
+  if (!id) {
+    inspector.innerHTML = `<div class="empty-state"><strong>Resource Inspector</strong><br/><br/>Click any Terraform resource in the graph to view its HCL declaration, file path, configuration details, and upstream/downstream dependencies.</div>`;
+    return;
+  }
+  const n = nodeMap[id];
+  const up = EDGES.filter(([, t]) => t === id).map(([f]) => nodeMap[f]);
+  const down = EDGES.filter(([f]) => f === id).map(([, t]) => nodeMap[t]);
+  const color = MOD_COLORS[n.mod];
+
+  inspector.innerHTML = `
+    <div>
+      <span class="badge" style="background:${color}22;color:${color};border:1px solid ${color}66">${n.mod}</span>
+      <div class="res-code">${n.kind} "${n.type}" "${n.name}"</div>
+    </div>
+    <div>
+      <div class="section-title">Configuration</div>
+      <div class="kv">
+        <div class="k">File</div><div class="v">${n.file}</div>
+        ${Object.entries(n.attrs).map(([k, v]) => `<div class="k">${k}</div><div class="v">${v}</div>`).join('')}
+      </div>
+    </div>
+    <div>
+      <div class="section-title">Depends on (${up.length})</div>
+      <div class="dep-list">
+        ${up.length ? up.map(u => `<button class="dep-item" data-jump="${u.id}"><span class="dot" style="background:${MOD_COLORS[u.mod]}"></span>${u.type}.${u.name}</button>`).join('') : '<span style="font-size:12px;color:var(--muted)">None</span>'}
+      </div>
+    </div>
+    <div>
+      <div class="section-title">Used by (${down.length})</div>
+      <div class="dep-list">
+        ${down.length ? down.map(d => `<button class="dep-item" data-jump="${d.id}"><span class="dot" style="background:${MOD_COLORS[d.mod]}"></span>${d.type}.${d.name}</button>`).join('') : '<span style="font-size:12px;color:var(--muted)">None</span>'}
+      </div>
+    </div>
+  `;
+
+  inspector.querySelectorAll('[data-jump]').forEach(btn => {
+    btn.addEventListener('click', () => selectNode(btn.getAttribute('data-jump')));
+  });
+}
+
+// Pan & zoom
+const wrap = document.getElementById('canvasWrap');
+let dragging = false, sx = 0, sy = 0;
+wrap.addEventListener('mousedown', (e) => {
+  if (e.target.closest('.node')) return;
+  dragging = true; sx = e.clientX - tx; sy = e.clientY - ty;
+  wrap.classList.add('dragging');
+});
+window.addEventListener('mousemove', (e) => {
+  if (!dragging) return;
+  tx = e.clientX - sx; ty = e.clientY - sy;
+  applyTransform();
+});
+window.addEventListener('mouseup', () => { dragging = false; wrap.classList.remove('dragging'); });
+wrap.addEventListener('click', (e) => {
+  if (!e.target.closest('.node') && selectedId) { selectedId = null; updateHighlights(); renderInspector(null); }
+});
+wrap.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const factor = e.deltaY < 0 ? 1.1 : 0.9;
+  scale = Math.min(2.2, Math.max(0.4, scale * factor));
+  applyTransform();
+}, { passive: false });
+
+document.getElementById('zoomIn').onclick = () => { scale = Math.min(2.2, scale * 1.15); applyTransform(); };
+document.getElementById('zoomOut').onclick = () => { scale = Math.max(0.4, scale * 0.85); applyTransform(); };
+document.getElementById('zoomReset').onclick = () => { tx = 16; ty = 24; scale = 0.68; applyTransform(); };
+
+document.getElementById('filters').addEventListener('click', (e) => {
+  const btn = e.target.closest('.pill');
+  if (!btn) return;
+  document.querySelectorAll('.pill').forEach(p => p.classList.remove('active'));
+  btn.classList.add('active');
+  activeMod = btn.getAttribute('data-mod');
+  selectedId = null;
+  renderInspector(null);
+  updateHighlights();
+});
+
+document.getElementById('search').addEventListener('input', (e) => {
+  searchTerm = e.target.value;
+  selectedId = null;
+  renderInspector(null);
+  updateHighlights();
+});
+
+render();
+</script>
+</body>
+</html>
